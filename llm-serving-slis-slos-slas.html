@@ -1,0 +1,280 @@
+<html>
+    <head>
+        <title>The Fine Print of Fast: SLIs, SLOs and SLAs for LLM Inference | Puneeth N Naik</title> 
+
+        <link href="https://fonts.googleapis.com/css?family=Roboto:300,400,500&display=swap" rel="stylesheet">
+        <link href="https://fonts.googleapis.com/icon?family=Material+Icons" rel="stylesheet">
+        <link rel="stylesheet"
+          href="https://fonts.googleapis.com/css?family=Arapey">
+          <link rel="stylesheet"
+          href="https://fonts.googleapis.com/css?family=Montserrat">
+        <link rel="stylesheet" href="styles/main.css"> 
+        <link rel="stylesheet" href="https://use.fontawesome.com/releases/v5.2.0/css/all.css" integrity="sha384-hWVjflwFxL6sNzntih27bfxkr27PmbbK/iSvJ+a4+0owXq79v+lsFkW54bOGbiDQ" crossorigin="anonymous">
+        <meta name="description" content="What should an LLM serving system measure, promise and sign? A tour of SLIs, SLOs and SLAs for LLM inference, from TTFT and inter-token latency to goodput and service credits.">
+        <meta property="og:type" content="article">
+        <meta property="og:title" content="The Fine Print of Fast: SLIs, SLOs and SLAs for LLM Inference">
+        <meta property="og:description" content="What should an LLM serving system measure, promise and sign? A tour of SLIs, SLOs and SLAs for LLM inference, from TTFT and inter-token latency to goodput and service credits.">
+        <meta property="og:url" content="https://puntertram.github.io/llm-serving-slis-slos-slas.html">
+        <meta property="og:image" content="https://puntertram.github.io/images/llm-slo-rings.jpg">
+        <meta name="twitter:card" content="summary_large_image">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+    </head>
+    <body>
+        <div>
+            <!-- App Bar -->
+            <div class="app-bar-container">
+                <div class="app-bar-header">Puneeth N Naik</div>
+            </div>
+
+            <!-- App Body -->
+            <div class="app-body-container post-container">
+                <div class="app-body-heading-center">
+                    The Fine Print of Fast: SLIs, SLOs and SLAs for LLM Inference
+                </div>
+
+                <div class="app-body-container-tile">
+                    <div class="app-body-container-tile-body post-body">
+                        <p>Every time you ask a chatbot a question, accept a code suggestion in your editor, or hear a voice assistant answer in full sentences, a large language model (LLM) is doing one deceptively simple thing: predicting the next token, then the next, then the next. Teaching a model to make good predictions is training: weeks of feeding it trillions of tokens on thousands of GPUs. It happens once per model version, it's measured in days and dollars, and nobody is waiting on the other side of the screen. Putting the trained model in front of users is inference, a different problem entirely: it happens billions of times a day, each request is measured in milliseconds, and someone is always waiting.</p>
+                        <p>Serving a model sounds simple (load the weights, run the forward pass) until you try it at scale.</p>
+                        <ul>
+                            <li>Every request needs GPU memory to remember the conversation so far (the KV cache).</li>
+                            <li>Thousands of requests arrive at once, with prompts of wildly different lengths.</li>
+                            <li>The GPU sits mostly idle unless you batch them cleverly.</li>
+                        </ul>
+                        <p>A whole ecosystem of inference engines has grown up to solve exactly these problems.</p>
+                        <ul>
+                            <li>vLLM made memory management efficient with PagedAttention.</li>
+                            <li>SGLang made it cheap to reuse shared prompt prefixes with RadixAttention.</li>
+                            <li>NVIDIA's TensorRT-LLM squeezes every cycle out of NVIDIA hardware.</li>
+                            <li>llama.cpp brought LLMs to laptops and commodity hardware.</li>
+                        </ul>
+                        <p>On top of these engines sit orchestrators that scale them across clusters, and on top of those, a crowded market of managed services that run the whole thing for you. Whether you <i>build</i> your own stack or <i>buy</i> one from a vendor, you face the same question: which option is good enough for my users? And what does “good enough” even mean?</p>
+                        <p>Many teams never run an engine themselves; they buy one, wrapped in a service. The market looks like a pyramid, and every step up trades control for convenience.</p>
+                        <figure class="post-figure">
+                            <img src="images/llm-slo-pyramid.jpg" alt="A five-tier pyramid of LLM serving options: self-hosted engines at the base, then cloud bring-your-own-model endpoints, GPU/serverless platforms, managed open-model APIs, and proprietary APIs at the top. Moving up means less control and less engineering bandwidth needed.">
+                        </figure>
+                        <p>Teams with deep engineering bandwidth build near the base; teams without that bandwidth climb toward the top. Either way, each step up hands one more decision to someone else, including how fast your users' tokens arrive. So how do you pick a level? It comes back to what “good enough” means.</p>
+                        <p>Ask a product team what they need and you'll hear “feelings”. The chatbot should feel responsive. The voice agent should feel smooth, never breaking mid-sentence. The code completion should feel crisp and fast. Those feelings are real, but you can't hold a vendor to a feeling, and you can't tell whether last week's release made things better or worse. Lord Kelvin said it best, in an 1883 lecture:</p>
+                        <blockquote class="post-quote">“When you can measure what you are speaking about, and express it in numbers, you know something about it; but when you cannot measure it, when you cannot express it in numbers, your knowledge is of a meagre and unsatisfactory kind.”</blockquote>
+                        <p>It's usually paraphrased as <i>what can't be measured can't be improved</i>. So the first job is translation.</p>
+                        <ul>
+                            <li>“Responsive” becomes the time until the first token appears.</li>
+                            <li>“Smooth” becomes the gap between one token and the next.</li>
+                            <li>“Crisp” becomes the total time to finish a short completion.</li>
+                        </ul>
+                        <p>Once a feeling becomes a number, three questions follow, and they make up the rest of this post:</p>
+                        <ol>
+                            <li><b>Measure (SLI)</b>: what number do we watch?</li>
+                            <li><b>Promise (SLO)</b>: what value of it do we commit to, and for how many requests?</li>
+                            <li><b>Contract (SLA)</b>: what happens when we break that promise?</li>
+                        </ol>
+                        <p>The three answers nest inside one another, like rings.</p>
+                        <figure class="post-figure">
+                            <img src="images/llm-slo-rings.jpg" alt="Three nested rings: SLI (Measure) at the centre, SLO (Promise) around it, SLA (Contract) on the outside, with academics, serving teams and management pointing at their respective rings.">
+                        </figure>
+                        <p>Each ring has its own tribe.</p>
+                        <ul>
+                            <li>Academics live in the innermost one: a systems paper picks an SLI, builds a smarter scheduler, and shows the number moving the right way. When it states a promise at all, it's often borrowed from another paper and tested under traffic the authors chose.</li>
+                            <li>Serving teams live in the middle: they decide which SLIs matter and what to promise. Too often, that means whatever the dashboard already tracks, an average or a p50, rather than what a user actually feels.</li>
+                            <li>Management lives on the outside, where account teams, lawyers and finance turn promises into contracts. The remedy is usually a capped service credit, and the fine print defining the SLI is rarely what anyone negotiated over.</li>
+                        </ul>
+                        <p>Each tribe tends to treat the other rings as someone else's problem. They aren't. An optimization that improves an SLI nobody promised is a paper, not a product. A contract written on an SLI nobody measures is a promise waiting to be broken. And as we'll see, LLM SLAs cover whether the service is up, not whether it's fast, and for a better reason than you might think.</p>
+                    </div>
+                </div>
+
+                <div class="app-body-container-tile">
+                    <div class="app-body-container-tile-heading">
+                        <b>Measure (SLI)</b>
+                    </div>
+                    <div class="app-body-container-tile-body post-body">
+                        <p>A service level indicator (SLI) is simply the number you watch. In LLM serving, that number has been redefined twice in about two years, and each time the old one turned out to hide something.</p>
+                        <figure class="post-figure">
+                            <img src="images/llm-slo-eras.jpg" alt="A timeline of LLM serving metrics: 2022-23 one number (normalized latency), 2024 split the request (TTFT for prefill, TBT/TPOT for decode), 2024 watch the tail (P99 inter-token latency).">
+                        </figure>
+                        <ul>
+                            <li><b>Latency vs. Throughput (2022–2023).</b> Orca (OSDI 2022) and vLLM (SOSP 2023) judged a serving system by throughput and by normalized latency: each request's end-to-end time divided by the number of tokens it generated, averaged over all requests. It's a fine number for comparing schedulers, but a request that waits five seconds for its first word and then streams quickly can average out to look healthy.</li>
+                            <li><b>Towards Disaggregated Inference (2024).</b> Splitwise (ISCA 2024) showed that a request has two phases with different bottlenecks. The prompt is processed in one compute-heavy burst (prefill), then the answer is generated one token at a time (decode), limited by memory bandwidth. So it measured them separately: time to first token (TTFT) for prefill, and time between tokens (TBT) for decode. DistServe (OSDI 2024) used the same split, with the average time per output token (TPOT) for decode.</li>
+                            <li><b>Watch the tail, not the mean (2024).</b> Sarathi-Serve (OSDI 2024) showed why the average still hides the pain: a request can have a healthy TPOT and still freeze for seconds mid-answer when a long new prompt gets scheduled alongside it. Those generation stalls only show up in the distribution of token gaps, so it targeted P99 TBT. Today's engines and benchmark tools mostly call this inter-token latency (ITL).</li>
+                        </ul>
+                        <p>Which of these numbers matters depends on how the output is consumed: streamed to someone who is watching or listening, or used only once it's complete. Each one is a distribution, not a single number:</p>
+                        <div class="post-table-wrapper">
+                        <table class="post-table">
+                            <thead><tr><th>Workload</th><th>What the user feels</th><th>SLI</th></tr></thead>
+                            <tbody>
+                                <tr><td>Streamed to a person: chat, voice, RAG, reasoning</td><td>How long before it starts, and whether it keeps flowing</td><td>TTFT (to the first token the user sees or hears); worst ITL per request; both conditioned on prompt length</td></tr>
+                                <tr><td>Used once complete: code completion, agents / tool calls, summarization / batch</td><td>How long until the whole result is ready</td><td>E2E latency per request (per task for agents); throughput in requests per second for batch; both conditioned on prompt and output length</td></tr>
+                            </tbody>
+                        </table>
+                        </div>
+                        <p>Notice what's missing from both rows: a target. “TTFT” is a measurement; “TTFT under 500 ms for 95% of requests” is a promise. That's the next ring.</p>
+                    </div>
+                </div>
+
+                <div class="app-body-container-tile">
+                    <div class="app-body-container-tile-heading">
+                        <b>Promise (SLO)</b>
+                    </div>
+                    <div class="app-body-container-tile-body post-body">
+                        <p>A service level objective (SLO) turns a measurement into a promise. A complete one answers five questions, and you can read all five off a single sentence:</p>
+                        <blockquote class="post-quote">“95% of chat requests see their first token within 500 ms, measured over each rolling 28-day window.”</blockquote>
+                        <ul>
+                            <li><b>What is measured?</b> Time to first token: the SLI.</li>
+                            <li><b>How fast?</b> 500 ms: the threshold.</li>
+                            <li><b>Out of how many?</b> 95% of requests: the attainment target. That's the same statement as “p95 TTFT ≤ 500 ms”.We usually represent an attainment target using percentiles.</li>
+                            <li><b>Which requests?</b> Chat requests</li>
+                            <li><b>Over what period?</b> A rolling 28 day window.</li>
+                        </ul>
+                        <p>Drop any one of these and the promise quietly turns into a wish. In papers, product pages and design docs alike, the same shortcuts keep showing up:</p>
+                        <ul>
+                            <li><b>No percentile.</b> “TTFT under 400 ms” could mean the average, the median or every single request, and those describe very different systems.</li>
+                            <li><b>An average.</b> A healthy mean TPOT can sit on top of multi-second stalls, as the previous section showed.</li>
+                            <li><b>One number for every workload.</b> A threshold that suits chat is far too strict for summarization and far too loose for code completion.</li>
+                            <li><b>No window, no traffic.</b> A promise kept during one quiet benchmark run says little about Monday morning.</li>
+                        </ul>
+                        <p>Goodput, introduced by DistServe (OSDI 2024), is what you get when you take the promise seriously. Throughput counts every token a system produces; goodput counts only the work that kept its promise. DistServe defines it as “the maximum request rate that can be served adhering to the SLO attainment goal (say, 90%) for each GPU provisioned”, and it sets a different promise for each workload:</p>
+                        <div class="post-table-wrapper">
+                        <table class="post-table">
+                            <thead><tr><th>Workload (DistServe, Table 1)</th><th>TTFT</th><th>TPOT</th><th>Attainment</th></tr></thead>
+                            <tbody>
+                                <tr><td>Chatbot (OPT-13B)</td><td>0.25 s</td><td>0.1 s</td><td>90%</td></tr>
+                                <tr><td>Code completion (OPT-66B)</td><td>0.125 s</td><td>0.2 s</td><td>90%</td></tr>
+                                <tr><td>Summarization (OPT-66B)</td><td>15 s</td><td>0.15 s</td><td>90%</td></tr>
+                            </tbody>
+                        </table>
+                        </div>
+                        <p>That one change flips what gets optimized. A system can push throughput up by packing ever-larger batches while every user waits longer for each token; goodput punishes exactly that. It's also the number a serving team actually needs for capacity planning: how many requests per GPU can we serve while keeping our promise?</p>
+                        <p>A promise you can measure is an SLO. A promise that costs you something when you break it is an SLA. That's the outer ring.</p>
+                    </div>
+                </div>
+
+                <div class="app-body-container-tile">
+                    <div class="app-body-container-tile-heading">
+                        <b>Contract (SLA)</b>
+                    </div>
+                    <div class="app-body-container-tile-body post-body">
+                        <p>A service level agreement (SLA) is an SLO with a price tag attached. It's the ring most engineers never read, because it lives on a legal page rather than a dashboard. Almost every SLA has four parts:</p>
+                        <ul>
+                            <li><b>The SLI.</b> Errors, not milliseconds: the share of requests that fail with a server error or never complete.</li>
+                            <li><b>The target.</b> A monthly uptime percentage, usually 99-point-something.</li>
+                            <li><b>The remedy.</b> A service credit: a slice of next month's bill, paid out in tiers and capped. You get a discount, not your users' patience back.</li>
+                            <li><b>The exclusions.</b> Traffic beyond the capacity you reserved, throttling and quota errors, preview features, and anything caused by “customer actions”. Bursts above your reservation are often carved out, which is exactly when you'd need the promise most.</li>
+                        </ul>
+                        <p>Notice what's missing: speed. That's not an oversight. A vendor sees your requests, not your product, so it can't know what “fast enough” means for your users. The latency promise is yours to write, on top of the vendor's availability promise.</p>
+                    </div>
+                </div>
+
+                <div class="app-body-container-tile">
+                    <div class="app-body-container-tile-heading">
+                        <b>The devil is in the details</b>
+                    </div>
+                    <div class="app-body-container-tile-body post-body">
+                        <p>My hope is that you now have a working picture of how a system in production is measured, and how users hold service providers accountable, using a framework of three nested rings: the measurement (SLI), the promise (SLO) and the contract (SLA). The framework is widely used in practice, but the devil is in the details. Every SLO is conditioned on a variable that rarely reaches its audience: papers do state it, usually in one line of the evaluation section, but it seldom travels with the headline number in the abstract. What isn't revealed becomes an assumption, and we all know the dangers of partial knowledge. The variable in question is the request arrival pattern (queueing theory calls it the arrival process): when requests show up, not just how many arrive per second on average. vLLM, Splitwise and DistServe all benchmark with Poisson arrivals, requests arriving independently at a steady rate, which ServeGen calls the "de facto approach". Yet when Alibaba characterized its production LLM traffic in ServeGen (2025), it found arrivals "often bursty (CV &gt; 1)", and that "Poisson processes (CV=1) often poorly model bursty workloads".</p>
+                        <p>In the next article, I'll motivate why this variable matters: how the literature models incoming traffic, how that differs from real-world traffic, and which models (Gamma and Weibull processes, for example) capture it better. We'll also see how changing this single variable, with the same model, hardware and average rate, can turn a feasible SLO into an infeasible one, and with it the SLA built on top.</p>
+                    </div>
+                </div>
+
+                <div class="app-body-container-tile">
+                    <div class="app-body-container-tile-heading">
+                        <b>References</b>
+                    </div>
+                    <div class="app-body-container-tile-body post-body">
+                        <ul>
+                            <li>Thomson, W. (Lord Kelvin). <i>Electrical Units of Measurement</i>. Lecture at the Institution of Civil Engineers, 3 May 1883; in Popular Lectures and Addresses, Vol. 1, 1889.</li>
+                            <li>Yu et al. <a href="https://www.usenix.org/conference/osdi22/presentation/yu">Orca: A Distributed Serving System for Transformer-Based Generative Models</a>. OSDI 2022.</li>
+                            <li>Kwon et al. <a href="https://arxiv.org/abs/2309.06180">Efficient Memory Management for Large Language Model Serving with PagedAttention</a>. SOSP 2023.</li>
+                            <li>Patel et al. <a href="https://arxiv.org/abs/2311.18677">Splitwise: Efficient Generative LLM Inference Using Phase Splitting</a>. ISCA 2024.</li>
+                            <li>Zhong et al. <a href="https://arxiv.org/abs/2401.09670">DistServe: Disaggregating Prefill and Decoding for Goodput-optimized Large Language Model Serving</a>. OSDI 2024.</li>
+                            <li>Agrawal et al. <a href="https://arxiv.org/abs/2403.02310">Taming Throughput-Latency Tradeoff in LLM Inference with Sarathi-Serve</a>. OSDI 2024.</li>
+                            <li>Xiang et al. <a href="https://arxiv.org/abs/2505.09999">ServeGen: Workload Characterization and Generation of Large Language Model Serving in Production</a>. arXiv:2505.09999, 2025.</li>
+                            <li>Beyer et al. (eds.). <a href="https://sre.google/sre-book/service-level-objectives/">Site Reliability Engineering, Chapter 4: Service Level Objectives</a>. O'Reilly, 2016.</li>
+                            <li>Beyer et al. (eds.). <a href="https://sre.google/workbook/implementing-slos/">The Site Reliability Workbook, Chapter 2: Implementing SLOs</a>. O'Reilly, 2018.</li>
+                            <li>Amazon Web Services. <a href="https://aws.amazon.com/compute/sla/">Amazon Compute Service Level Agreement</a>.</li>
+                            <li>Google Cloud. <a href="https://cloud.google.com/storage/sla">Cloud Storage Service Level Agreement</a>.</li>
+                        </ul>
+                    </div>
+                </div>
+                <!--  -->
+            </div>
+
+            <!-- ContactMeHorizontalBar -->
+            <div class="contact-me-horizontal-bar-container">
+                <span class="social-icon" id="github-icon"><i class="fab fa-github"></i></span>
+                <span class="social-icon" id="twitter-icon"><i class="fab fa-twitter"></i></span>
+                <span class="social-icon" id="linkedin-icon"><i class="fab fa-linkedin-in"></i></span>
+                <span class="social-icon" id="email-icon"><i class="fab fa-envelope"></i></span>
+            </div>
+
+            <!-- ContactMeSideBar -->
+            <div id = "contact-me-sidebar-social">
+                <ul>
+                    <a href = "https://github.com/puntertram">
+                        <li id = "contact-me-sidebar-github-icon" > 
+                            <div class = "contact-me-sidebar-social-icon">
+                                <span><i class="fab fa-github"></i></span>
+                            </div>
+                        </li>
+                    </a>
+                    <a href = "https://twitter.com/punter1471" > 
+                        <li id = "contact-me-sidebar-twitter-icon">
+                            <div  class = "contact-me-sidebar-social-icon">
+                                <span><i class="fab fa-twitter"></i></span>
+                            </div>
+                        </li>
+                    </a>
+                    <a href = "mailto:puneethnaik60@gmail.com" >
+                        <li id = "contact-me-sidebar-email-icon">
+                            <div  class = "contact-me-sidebar-social-icon">
+                                <span><i class="fab fa-envelope"></i></span>
+                            </div>
+                        </li>
+                    </a>
+                    <a href = "https://www.linkedin.com/in/puneethnaik/" >
+                        <li id = "contact-me-sidebar-linkedin-icon">
+                            <div  class = "contact-me-sidebar-social-icon">
+                            <span><i class="fab fa-linkedin-in"></i></span>
+                            </div>
+                        </li>
+                    </a>
+                </ul>
+            </div>
+            <!-- Index Horizontal Bar -->
+            <div class="index-horizontal-bar-container">
+                <a href="resume.html"><div class="index-icon" id="resume-icon"><i class="fas fa-file"></i></div></a>
+                <a href="portfolio.html"> <div class="index-icon" id="portfolio-icon"><i class="fas fa-briefcase"></i></div></a>
+                <a href = "blog.html" ><div class="index-icon" id="blog-icon"><i class="fas fa-rss-square"></i></div></a>
+            </div>
+            
+            <!-- IndexSideBar -->
+            <div id = "index-sidebar">
+                <item>
+                    <a href = "resume.html">
+                        <div id = "index-sidebar-resume-icon" > 
+                            <div class = "index-sidebar-icon">
+                                <span><i class="fas fa-file"></i></span>
+                            </div>
+                        </div>
+                    </a>
+                </item>
+                <item>
+                    <a href = "portfolio.html" > 
+                        <div id = "index-sidebar-portfolio-icon">
+                            <div  class = "index-sidebar-icon">
+                                <span><i class="fas fa-briefcase"></i></span>
+                            </div>
+                        </div>
+                    </a>
+                </item>
+                <item>
+                    <a href = "blog.html" >
+                        <div id = "index-sidebar-blog-icon">
+                            <div  class = "index-sidebar-icon">
+                                <span><i class="fas fa-rss-square"></i></span>
+                            </div>
+                        </div>
+                    </a>
+                </item>
+            </div>
+        </div>
+        <script src="scripts/main.js"></script>
+    </body>
+</html>
