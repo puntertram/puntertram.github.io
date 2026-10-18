@@ -108,24 +108,25 @@ body {
 .contact-me-horizontal-bar-container {
     position: absolute;
     top: 80px;
-    left: 12%;
-    right: 12%;
-    padding-top: 10px;
-    padding-bottom: 10px;
+    left: 0;
+    right: 0;
     height: 50px;
     /* border: 1px solid black; */
     box-shadow: silver;
 }
 
+/* Split the bar into equal quarters, one brand-coloured tile each */
+.contact-me-horizontal-bar-container a {
+    flex: 1;
+    text-decoration: none;
+}
+
 .social-icon {
-    margin-left: 15px;
-    display:inline-block;
-    width: 50px;
-    height: inherit;
+    display:block;
+    height: 50px;
     text-align: center;
     line-height: 50px;
     font-size: 35px;
-    border-radius: 10px;
 }
 
 #github-icon{
@@ -249,21 +250,29 @@ background: #3299FF
 
 /* Index Horizontal Bar */
 .index-horizontal-bar-container {
-    position: absolute;
+    position: fixed; /* Stay pinned to the bottom of the viewport while scrolling */
     bottom: 0;
     left: 0;
     right: 0;
+    z-index: 10;
     height: 60px;
     box-shadow: silver;
     border-top: 2px solid #0026ca;
     background-color: #304ffe;
 }
 
+/* Split the bar into equal thirds */
+.index-horizontal-bar-container a {
+    flex: 1;
+    display: flex;
+    text-decoration: none;
+}
+
 .index-icon {
-    /* position: relative; */
-    float:left;
-    width: 33%;
-    height: inherit;
+    flex: 1;
+    display: flex;
+    align-items: center; /* Center the icon within its third */
+    justify-content: center;
 }
 
 .index-icon:hover {
@@ -271,14 +280,8 @@ background: #3299FF
 }
 
 .index-icon i {
-    position: relative;
-    left: 38%;
-    text-align: center;
-    vertical-align: middle;
     font-size: 30px;
     color: white;
-    margin-bottom: 10px;
-    margin-top: 10px;
 }
 
 #index-sidebar {
@@ -328,11 +331,15 @@ background: #3299FF
     }
 
     .contact-me-horizontal-bar-container {
-        display: block;
+        display: flex;
     }
 
     .index-horizontal-bar-container {
-      display: block;
+      display: flex;
+    }
+
+    body {
+      padding-bottom: 62px; /* Keep the last lines clear of the fixed bottom bar */
     }
 
     #index-sidebar {
